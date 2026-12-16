@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Yatak Stok Takibi</title>
+<meta name="claude:search" content="Günlük yatak sevkiyat ve depo stok defteri. Her satırda tarih, teslimat ekibi, bölge ve ölçülere göre giden, fazla giden, geri gelen ve gelen yatak girilir; kalan stok sonraki satıra devreder. Excel benzeri bir tablodur.">
+<style>
+:root{color-scheme:light;--bg:#f5f4f0;--card:#fff;--fg:#1f2328;--mut:#666c74;--line:#d8d5cd;--head:#ebe8e0;--acc:#1f5f4a;--onacc:#fff;--bad:#b3261e;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#16181a;--card:#202325;--fg:#eceae6;--mut:#9aa0a6;--line:#3a3f43;--head:#2a2e31;--acc:#6fc3a4;--onacc:#10241c;--bad:#ff8a80}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#16181a;--card:#202325;--fg:#eceae6;--mut:#9aa0a6;--line:#3a3f43;--head:#2a2e31;--acc:#6fc3a4;--onacc:#10241c;--bad:#ff8a80}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.35 system-ui,sans-serif;padding:12px}
+h1{font-size:20px;margin:4px 0 10px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px;min-width:0}
+button{cursor:pointer}button.p{background:var(--acc);border-color:var(--acc);color:var(--onacc);font-weight:600}
+button:disabled{opacity:.5}
+#msg{color:var(--bad);min-height:20px;margin:6px 0}
+.wrap{overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;white-space:nowrap}
+th,td{border:1px solid var(--line);padding:6px;text-align:center;vertical-align:middle}
+th{background:var(--head);font-size:12px;white-space:normal;min-width:74px}
+.n{font-weight:700;font-size:16px}.neg{color:var(--bad)}
+.g{display:grid;grid-template-columns:auto 56px;gap:3px;align-items:center;text-align:right;font-size:12px;color:var(--mut)}
+.g input,th input{width:56px;color:var(--fg)}
+.k{margin-top:4px;font-weight:700}
+input.t{width:120px}input[type=date]{width:140px}
+.ara{min-width:36px;background:var(--bg);border-top:0;border-bottom:0}
+</style>
+</head>
+<body>
+<h1>Yatak Stok Takibi</h1>
+<div class="bar">
+<button class="p" id="yeni" disabled>+ Yeni satır</button>
+<input id="olcu" placeholder="Özel ölçü (ör. 120x200)"><button id="ekle" disabled>+ Ölçü sütunu</button>
+<button id="csv" hidden>Excel için indir</button>
+</div>
+<div class="wrap"><table><thead id="bas"></thead><tbody id="govde"></tbody></table></div>
+<div id="msg">Yükleniyor…</div>
+<script>
+const $=id=>document.getElementById(id);
+const VARS=[{id:'a',ad:'90x190',acilis:0},{id:'b',ad:'100x200',acilis:0},{id:'c',ad:'165x85',acilis:0}];
+const TUR=[['g','Giden',-1],['f','Fazla',-1],['d','Geri gelen',1],['y','Yatakçıdan',1]];
+let db,dl,olculer=VARS,satirlar=[],sil=null,sekil='',borcAc=0,hazir=[false,false];
+const say=t=>$('msg').textContent=t;
+const el=(tag,txt,cls)=>{const e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;if(cls)e.className=cls;return e};
+const yeniId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const sayi=v=>Math.max(0,Math.floor(+v||0));
+const para=v=>Math.max(0,Math.round((+v||0)*100)/100);
+const tl=v=>v.toLocaleString('tr-TR',{maximumFractionDigits:2})+' TL';
+const yaz=f=>{f().then(()=>say('')).catch(()=>say('Kaydedilemedi. Tarayıcı depolamasını kontrol et.'))};
+const satirKaydet=r=>{const {id,...v}=r;yaz(()=>db.doc('satir/'+id).set(v))};
+const alanKaydet=(r,p)=>yaz(()=>db.doc('satir/'+r.id).update(p));
+const olcuKaydet=()=>{const list=olculer.map(o=>({...o}));yaz(()=>db.doc('ayar/olcu').set({list,borc:borcAc}))};
+const sirala=()=>satirlar.sort((a,b)=>a.tarih.localeCompare(b.tarih)||a.t-b.t);
+
+function hesapla(){
+  const kalan={};olculer.forEach(o=>kalan[o.id]=o.acilis);
+  let borc=borcAc;
+  return satirlar.map(r=>{
+    olculer.forEach(o=>borc+=(r.h?.[o.id]?.y||0)*(r.h?.[o.id]?.p||o.fiyat||0));
+    borc=Math.round((borc-(r.o||0))*100)/100;
+    const top={g:0,f:0,d:0,y:0};
+    olculer.forEach(o=>TUR.forEach(([k,,isaret])=>{const n=r.h?.[o.id]?.[k]||0;top[k]+=n;kalan[o.id]+=isaret*n}));
+    return {top,borc,kalan:{...kalan},depo:olculer.reduce((a,o)=>a+kalan[o.id],0)};
+  });
+}
+function giris(tip,deger,anahtar,degisti,cls){
+  const i=el('input',undefined,cls);i.type=tip;i.dataset.k=anahtar;i.value=deger;
+  if(tip==='number'){i.min=0;i.inputMode='numeric'}
+  i.onchange=()=>degisti(i.value);return i;
+}
+function onayli(anahtar,etiket,is){
+  const b=el('button',sil===anahtar?'Emin misin?':etiket);
+  b.onclick=()=>{if(sil!==anahtar){sil=anahtar;ciz(true);return}sil=null;is()};
+  return b;
+}
+function ciz(zorla){
+  const s=JSON.stringify([olculer.map(o=>[o.id,o.ad]),satirlar.map(r=>r.id)]);
+  if(!zorla&&s===sekil)return guncelle();
+  sekil=s;
+  const odak=document.activeElement?.dataset?.k;
+  const h=el('tr');
+  ['Tarih','Teslimat Ekibi','Bölge','Sevkiyatta giden yatak','Sevkiyatta fazla giden yatak','Sevkiyattan geri gelen yatak','Yatakçıdan gelen yatak','Depodaki toplam yatak'].forEach(t=>h.append(el('th',t)));
+  olculer.forEach(o=>{
+    const th=el('th',o.ad);th.append(el('div','Açılış stoğu'),giris('number',o.acilis,'ac'+o.id,v=>{o.acilis=sayi(v);olcuKaydet();guncelle()}),el('div','Alış fiyatı (TL)'),giris('number',o.fiyat||'','fi'+o.id,v=>{o.fiyat=para(v);olcuKaydet();guncelle()}));
+    if(!VARS.some(v=>v.id===o.id))th.append(el('br'),onayli('o'+o.id,'Sütunu sil',()=>{olculer=olculer.filter(x=>x.id!==o.id);olcuKaydet();ciz()}));
+    h.append(th);
+  });
+  h.append(el('th','','ara'),el('th','Yatakçıya ödeme (TL)'),el('th','Güncel borç'));
+  h.lastChild.append(el('div','Açılış borcu'),giris('number',borcAc,'borc',v=>{borcAc=para(v);olcuKaydet();guncelle()}));
+  h.append(el('th',''));$('bas').replaceChildren(h);
+  $('govde').replaceChildren(...satirlar.map(r=>{
+    const tr=el('tr');
+    const alan=(tip,k,cls)=>{const td=el('td');td.append(giris(tip,r[k]||'',r.id+k,v=>{
+      if(k==='tarih'&&!v)return guncelle();
+      r[k]=v;alanKaydet(r,{[k]:v});if(k==='tarih'){sirala();ciz()}},cls));tr.append(td)};
+    alan('date','tarih');alan('text','ekip','t');alan('text','bolge','t');
+    ['g','f','d','y','depo'].forEach(k=>{const td=el('td','','n');td.dataset.s=r.id+k;tr.append(td)});
+    olculer.forEach(o=>{
+      const td=el('td'),g=el('div',undefined,'g');
+      TUR.forEach(([k,ad])=>g.append(el('span',ad),giris('number',r.h?.[o.id]?.[k]||'',r.id+o.id+k,v=>{
+        const p={['h.'+o.id+'.'+k]:sayi(v)};r.h={...r.h,[o.id]:{...r.h?.[o.id],[k]:sayi(v)}};if(k==='y'&&o.fiyat&&!r.h[o.id].p){r.h[o.id].p=o.fiyat;p['h.'+o.id+'.p']=o.fiyat}alanKaydet(r,p);guncelle()})));
+      const kl=el('div','','k');kl.dataset.s=r.id+'k'+o.id;td.append(g,kl);tr.append(td);
+    });
+    tr.append(el('td','','ara'));
+    const od=el('td');od.append(giris('number',r.o||'',r.id+'o',v=>{r.o=para(v);alanKaydet(r,{o:r.o});guncelle()},'t'));
+    const bo=el('td','','n');bo.dataset.s=r.id+'borc';tr.append(od,bo);
+    const td=el('td');td.append(onayli(r.id,'Sil',()=>{satirlar=satirlar.filter(x=>x!==r);yaz(()=>db.doc('satir/'+r.id).delete());ciz()}));
+    tr.append(td);return tr;
+  }));
+  if(!satirlar.length){const tr=el('tr'),td=el('td','Önce açılış stoklarını yaz, sonra "+ Yeni satır"a bas.');td.colSpan=12+olculer.length;tr.append(td);$('govde').append(tr)}
+  guncelle();
+  if(odak)document.querySelector('[data-k="'+odak+'"]')?.focus();
+}
+function guncelle(){
+  const bul=k=>document.querySelector('[data-s="'+k+'"]');
+  const koy=(k,v)=>{const i=document.querySelector('[data-k="'+k+'"]');if(i&&i!==document.activeElement)i.value=v};
+  hesapla().forEach((x,n)=>{
+    const r=satirlar[n];
+    ['tarih','ekip','bolge'].forEach(k=>koy(r.id+k,r[k]||''));
+    [...TUR.map(t=>[t[0],x.top[t[0]]]),['depo',x.depo],...olculer.map(o=>['k'+o.id,x.kalan[o.id]])].forEach(([k,v])=>{
+      const c=bul(r.id+k);if(!c)return;
+      c.textContent=k[0]==='k'?'Kalan: '+v:v;c.classList.toggle('neg',v<0);
+    });
+    koy(r.id+'o',r.o||'');const b=bul(r.id+'borc');if(b)b.textContent=tl(x.borc);
+    olculer.forEach(o=>TUR.forEach(([k])=>koy(r.id+o.id+k,r.h?.[o.id]?.[k]||'')));
+  });
+  olculer.forEach(o=>{koy('ac'+o.id,o.acilis);koy('fi'+o.id,o.fiyat||'')});
+  koy('borc',borcAc);
+}
+$('yeni').onclick=()=>{
+  const d=new Date(),tarih=new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+  const r={id:yeniId(),tarih,ekip:'',bolge:'',t:Date.now(),h:{}};
+  satirlar.push(r);sirala();satirKaydet(r);ciz();
+};
+$('ekle').onclick=()=>{
+  const ad=$('olcu').value.trim();
+  if(!ad)return say('Ölçüyü yaz.');
+  if(olculer.some(o=>o.ad===ad))return say('Bu ölçü zaten var.');
+  olculer=[...olculer,{id:yeniId(),ad,acilis:0}];$('olcu').value='';olcuKaydet();ciz();
+};
+$('csv').onclick=async()=>{
+  const c=v=>{let s=String(v??'');if(/^[=+@]/.test(s)||/^-\D/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+  const bas=['Tarih','Teslimat Ekibi','Bölge','Giden','Fazla giden','Geri gelen','Yatakçıdan gelen','Depodaki toplam'];
+  olculer.forEach(o=>[...TUR.map(t=>t[1]),'Kalan'].forEach(a=>bas.push(o.ad+' '+a)));
+  bas.push('','Yatakçıya ödeme','Güncel borç');
+  const veri=hesapla().map((x,n)=>{const r=satirlar[n];return [r.tarih,r.ekip,r.bolge,x.top.g,x.top.f,x.top.d,x.top.y,x.depo,...olculer.flatMap(o=>[...TUR.map(([k])=>r.h?.[o.id]?.[k]||0),x.kalan[o.id]]),'',r.o||0,String(x.borc).replace('.',',')]});
+  try{await dl.save({filename:'yatak-stok.csv',data:'\ufeff'+[bas,...veri].map(s=>s.map(c).join(';')).join('\n')})}catch(e){say('İndirme yapılmadı.')}
+};
+function basla(){
+  dl={save:async({filename,data})=>{
+    const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([data],{type:'text/csv;charset=utf-8'}));
+    l.download=filename;document.body.append(l);l.click();l.remove();
+  }};
+  $('csv').hidden=false;
+  const hata=()=>say('Bağlantı sorunu. Sayfayı yenile.');
+  const geldi=(n,s)=>{
+    if(!s.metadata?.fromCache)hazir[n]=true;
+    if(!hazir[n])say('Sunucuya bağlanılıyor…');
+    if(hazir[0]&&hazir[1]){$('yeni').disabled=$('ekle').disabled=false;say('');ciz()}
+  };
+  db.doc('ayar/olcu').onSnapshot(s=>{if(s.exists){olculer=s.data().list.map(o=>({...o}));borcAc=s.data().borc||0}geldi(0,s)},hata);
+  db.collection('satir').onSnapshot(s=>{satirlar=s.docs.map(d=>({...d.data(),id:d.id}));sirala();geldi(1,s)},hata);
+}
+(()=>{
+  const AD='yatakStok';
+  const oku=()=>JSON.parse(localStorage.getItem(AD)||'{}');
+  try{oku()}catch(e){say('Bu tarayıcıda kayıt okunamadı.');return}
+  const degistir=f=>{const x=oku();f(x);localStorage.setItem(AD,JSON.stringify(x))};
+  db={
+    doc:p=>({
+      set:async v=>degistir(x=>{x[p]=v}),
+      delete:async()=>degistir(x=>{delete x[p]}),
+      update:async v=>degistir(x=>{
+        if(!x[p])throw new Error('yok');
+        for(const [yol,deger] of Object.entries(v)){
+          const k=yol.split('.'),son=k.pop();let h=x[p];
+          k.forEach(a=>h=h[a]=h[a]||{});h[son]=deger;
+        }
+      }),
+      onSnapshot:f=>setTimeout(()=>{const v=oku()[p];f({exists:!!v,data:()=>v})})
+    }),
+    collection:c=>({onSnapshot:f=>setTimeout(()=>f({docs:Object.entries(oku()).filter(([p])=>p.startsWith(c+'/')).map(([p,v])=>({id:p.slice(c.length+1),data:()=>v}))}))})
+  };
+  basla();
+})();
+</script>
+</body>
+</html>
